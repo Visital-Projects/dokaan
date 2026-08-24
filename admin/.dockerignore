@@ -1,0 +1,12 @@
+.git
+.idea
+.vscode
+node_modules
+vendor
+public/storage
+storage/*.key
+.env
+dokaan/
+*.tar.gz
+*.zip
+*.log

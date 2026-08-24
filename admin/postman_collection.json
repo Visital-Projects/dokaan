@@ -1,0 +1,183 @@
+{
+  "info": {
+    "_postman_id": "d04a40f0-8c29-4e78-9e6b-0a8a65f04263",
+    "name": "Dokaan API Collection",
+    "description": "Comprehensive API collection for the Dokaan e-commerce system including authentication, catalog, user dashboard, payments, and social callbacks.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Register User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "name", "value": "John Doe" },
+                { "key": "email", "value": "john@example.com" },
+                { "key": "password", "value": "password123" },
+                { "key": "password_confirmation", "value": "password123" },
+                { "key": "phone", "value": "+1234567890" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "register"]
+            }
+          }
+        },
+        {
+          "name": "Login User",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "email", "value": "john@example.com" },
+                { "key": "password", "value": "password123" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "login"]
+            }
+          }
+        },
+        {
+          "name": "Google Callback (NEW)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                { "key": "token", "value": "GOOGLE_ID_TOKEN_HERE" }
+              ]
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/google/callback",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "google", "callback"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Store & Catalog",
+      "item": [
+        {
+          "name": "List Stores",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/stores",
+              "host": ["{{base_url}}"],
+              "path": ["api", "stores"]
+            }
+          }
+        },
+        {
+          "name": "Show Store Details",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/stores/the-little-mart-1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "stores", "the-little-mart-1"]
+            }
+          }
+        },
+        {
+          "name": "Store-wise Products (NEW FALLBACK)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/products/store-wise?store_slug=the-little-mart-1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "products", "store-wise"],
+              "query": [
+                { "key": "store_slug", "value": "the-little-mart-1" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Hyperlocal Delivery Products",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/delivery-zone/products?latitude=19.0760&longitude=72.8777",
+              "host": ["{{base_url}}"],
+              "path": ["api", "delivery-zone", "products"],
+              "query": [
+                { "key": "latitude", "value": "19.0760" },
+                { "key": "longitude", "value": "72.8777" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "User Dashboard",
+      "item": [
+        {
+          "name": "Get Profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{auth_token}}"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/user/profile",
+              "host": ["{{base_url}}"],
+              "path": ["api", "user", "profile"]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8090",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "YOUR_SANCTUM_TOKEN_HERE",
+      "type": "string"
+    }
+  ]
+}

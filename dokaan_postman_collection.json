@@ -1,0 +1,306 @@
+{
+	"info": {
+		"_postman_id": "c1a60124-7128-4cde-a178-9e533e4b7bca",
+		"name": "Dokaan Multi-Vendor API",
+		"description": "Complete Postman Collection for Dokaan Marketplace APIs covering Customer, Seller, and Delivery Boy modules.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "Authentication & Profile",
+			"item": [
+				{
+					"name": "Register User",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{"key": "name", "value": "John Doe", "type": "text"},
+								{"key": "email", "value": "john@example.com", "type": "text"},
+								{"key": "phone", "value": "9876543210", "type": "text"},
+								{"key": "password", "value": "password123", "type": "text"},
+								{"key": "password_confirmation", "value": "password123", "type": "text"}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/register",
+							"host": ["{{base_url}}"],
+							"path": ["register"]
+						}
+					}
+				},
+				{
+					"name": "Login User",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"john@example.com\",\n  \"password\": \"password123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}/login",
+							"host": ["{{base_url}}"],
+							"path": ["login"]
+						}
+					}
+				},
+				{
+					"name": "Logout User",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{customer_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/logout",
+							"host": ["{{base_url}}"],
+							"path": ["logout"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "Customer Stores & Products",
+			"item": [
+				{
+					"name": "Get Store List",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/stores",
+							"host": ["{{base_url}}"],
+							"path": ["stores"]
+						}
+					}
+				},
+				{
+					"name": "Get Store Details",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/stores/{{store_slug}}",
+							"host": ["{{base_url}}"],
+							"path": ["stores", "{{store_slug}}"]
+						}
+					}
+				},
+				{
+					"name": "Get Categories List",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/categories",
+							"host": ["{{base_url}}"],
+							"path": ["categories"]
+						}
+					}
+				},
+				{
+					"name": "Get Food Categories",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/food-categories",
+							"host": ["{{base_url}}"],
+							"path": ["food-categories"]
+						}
+					}
+				},
+				{
+					"name": "Get Products List",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/products",
+							"host": ["{{base_url}}"],
+							"path": ["products"]
+						}
+					}
+				},
+				{
+					"name": "Store-Wise Products",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/products/store-wise?store_id={{store_id}}",
+							"host": ["{{base_url}}"],
+							"path": ["products", "store-wise"],
+							"query": [
+								{
+									"key": "store_id",
+									"value": "{{store_id}}"
+								}
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "Seller Portal",
+			"item": [
+				{
+					"name": "Seller Login",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"seller@example.com\",\n  \"password\": \"password123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}/seller/login",
+							"host": ["{{base_url}}"],
+							"path": ["seller", "login"]
+						}
+					}
+				},
+				{
+					"name": "Seller Dashboard Overview",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{seller_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/seller/dashboard",
+							"host": ["{{base_url}}"],
+							"path": ["seller", "dashboard"]
+						}
+					}
+				},
+				{
+					"name": "Get Seller Products",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{seller_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/seller/products",
+							"host": ["{{base_url}}"],
+							"path": ["seller", "products"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "Delivery Boy Portal",
+			"item": [
+				{
+					"name": "Delivery Boy Login",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"email\": \"delivery@example.com\",\n  \"password\": \"password123\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{base_url}}/delivery-boy/login",
+							"host": ["{{base_url}}"],
+							"path": ["delivery-boy", "login"]
+						}
+					}
+				},
+				{
+					"name": "Delivery Boy Profile",
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{delivery_token}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{base_url}}/delivery-boy/profile",
+							"host": ["{{base_url}}"],
+							"path": ["delivery-boy", "profile"]
+						}
+					}
+				}
+			]
+		}
+	]
+}

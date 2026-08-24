@@ -1,0 +1,47 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Archive files and backups
+*.tar.gz
+*.zip
+*.rar
+*.7z
+*.tar
+*.gz
+*.bak
+*.backup
+*.sql
+
+# Dependencies
+node_modules/
+vendor/
+
+# Build and logs
+.next/
+out/
+dist/
+build/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Laravel specific
+admin/storage/*.key
+admin/storage/pail
+admin/storage/logs/*
+admin/public/storage
+admin/public/hot
+admin/public/build
+admin/bootstrap/cache/*
+!admin/bootstrap/cache/.gitignore
+
+# IDE & OS
+.idea/
+.vscode/
+.fleet/
+.zed/
+.DS_Store
+Thumbs.db
