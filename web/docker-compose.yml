@@ -1,0 +1,30 @@
+services:
+  storefront:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: dokaan_storefront
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      NEXT_PUBLIC_SSR: "false"
+      NEXT_PUBLIC_ADMIN_PANEL_URL: http://localhost:8090
+      NEXT_PUBLIC_API_URL: http://localhost:8090/api
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      INTERNAL_API_URL: http://dokaan_web/api
+      NEXT_PUBLIC_ENABLE_DEMO: "false"
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - .:/app
+      - storefront_node_modules:/app/node_modules
+    networks:
+      - admin_default
+
+volumes:
+  storefront_node_modules:
+
+networks:
+  admin_default:
+    external: true

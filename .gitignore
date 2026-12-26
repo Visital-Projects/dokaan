@@ -45,3 +45,27 @@ admin/bootstrap/cache/*
 .zed/
 .DS_Store
 Thumbs.db
+
+# Firebase / Android / Local secrets & artifacts
+docker-compose.local-fcm.yml
+*.local-fcm.yml
+*service-account*.json
+google-services.json
+GoogleService-Info.plist
+*.jks
+*.keystore
+key.properties
+*.apk
+*.aab
+*.ipa
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+Pods/
+admin/storage/app/private/
+admin/storage/framework/cache/*
+admin/storage/framework/sessions/*
+admin/storage/framework/views/*
+
+__MACOSX/
+._*

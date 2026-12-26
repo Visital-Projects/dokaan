@@ -110,6 +110,12 @@ class ProductController extends Controller
             }
         }
 
+        $deliveryOtpEnabled = false;
+        if ($this->getPanel() === 'seller') {
+            $seller = auth()->user()?->seller();
+            $deliveryOtpEnabled = (bool) ($seller?->delivery_otp_enabled ?? false);
+        }
+
         return view($this->panelView('products.index'), compact(
             'columns',
             'editPermission',
@@ -117,8 +123,45 @@ class ProductController extends Controller
             'createPermission',
             'viewPermission',
             'productCreateLimitReached',
-            'productCreateLimitMessage'
+            'productCreateLimitMessage',
+            'deliveryOtpEnabled'
         ));
+    }
+
+    /**
+     * Toggle seller-level Delivery OTP requirement for future checkout orders.
+     */
+    public function toggleDeliveryOtp(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $seller = $user?->seller();
+
+        if (!$seller || $this->getPanel() !== 'seller') {
+            return ApiResponseType::sendJsonResponse(
+                success: false,
+                message: 'Unauthorized seller access.',
+                data: [],
+                status: 403
+            );
+        }
+
+        $validated = $request->validate([
+            'enabled' => 'required|boolean',
+        ]);
+
+        $enabled = (bool) $validated['enabled'];
+        $seller->delivery_otp_enabled = $enabled;
+        $seller->save();
+
+        return ApiResponseType::sendJsonResponse(
+            success: true,
+            message: $enabled
+                ? 'Delivery OTP enabled for future orders.'
+                : 'Delivery OTP disabled for future orders.',
+            data: [
+                'delivery_otp_enabled' => $enabled,
+            ]
+        );
     }
 
     /**

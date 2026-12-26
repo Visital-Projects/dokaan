@@ -71,11 +71,27 @@ class Order extends Model
         'shipping_state',
         'shipping_country',
         'shipping_country_code',
-        'order_note'
+        'order_note',
+        'delivery_otp_required',
+        'delivery_otp_encrypted',
+        'delivery_otp_hash',
+        'delivery_otp_verified_at',
+        'delivery_otp_expires_at',
+        'delivery_otp_attempts',
+    ];
+
+    protected $hidden = [
+        'delivery_otp_encrypted',
+        'delivery_otp_hash',
     ];
 
     protected $casts = [
 //        'status' => OrderStatusEnum::class,
+        'delivery_otp_required' => 'boolean',
+        'delivery_otp_encrypted' => 'encrypted',
+        'delivery_otp_verified_at' => 'datetime',
+        'delivery_otp_expires_at' => 'datetime',
+        'delivery_otp_attempts' => 'integer',
     ];
 
     public function user(): BelongsTo

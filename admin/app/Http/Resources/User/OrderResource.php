@@ -54,6 +54,29 @@ class OrderResource extends JsonResource
             'delivery_boy_name' => $this->deliveryBoy->full_name ?? "",
             'delivery_boy_phone' => (float)($this->deliveryBoy->user->mobile ?? 0),
             'delivery_boy_profile' => $this->deliveryBoy->user->profile_image ?? "",
+            'delivery_otp_required' => (bool) ($this->delivery_otp_required || $this->items->contains(fn ($i) => !empty($i->otp))),
+            'delivery_otp_verified' => (bool) (
+                $this->delivery_otp_verified_at !== null
+                || (
+                    !$this->delivery_otp_required
+                    && $this->items->contains(fn ($i) => !empty($i->otp))
+                    && $this->items->whereNotNull('otp')->where('otp', '!=', '')->every(fn ($i) => (bool) $i->otp_verified)
+                )
+            ),
+            'delivery_otp' => (
+                $request->user()
+                && (int) $request->user()->id === (int) $this->user_id
+                && !in_array((string) $this->status, ['delivered', 'cancelled', 'rejected_by_seller'], true)
+                && $this->delivery_otp_verified_at === null
+            ) ? (
+                $this->delivery_otp_required
+                    ? ($this->delivery_otp_expires_at?->isPast() ? null : $this->delivery_otp_encrypted)
+                    : (
+                        $this->items->whereNotNull('otp')->where('otp', '!=', '')->every(fn ($i) => (bool) $i->otp_verified)
+                            ? null
+                            : ($this->items->first(fn ($i) => !empty($i->otp))?->otp ?? null)
+                    )
+            ) : null,
             'is_delivery_feedback_given' => $isDeliveryFeedbackGiven,
             'delivery_feedback' => $deliveryFeedback ?? null,
             'wallet_balance' => $this->wallet_balance,

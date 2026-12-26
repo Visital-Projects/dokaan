@@ -462,7 +462,7 @@ class OrderService
             'payment_method' => $data['payment_type'],
             'payment_status' => PaymentStatusEnum::PENDING(),
             'fulfillment_type' => 'hyperlocal',
-            'is_rush_order' => (bool)$data['rush_delivery'] ?? false,
+            'is_rush_order' => (bool)($paymentSummary['is_rush_delivery'] ?? false),
             'estimated_delivery_time' => $paymentSummary['estimated_delivery_time'] ?? null,
             'delivery_time_slot_id' => $data['delivery_time_slot_id'] ?? null,
             'delivery_zone_id' => $data['zone_id'] ?? null,
@@ -536,15 +536,64 @@ class OrderService
      * @param Cart $cart The cart containing items
      * @return array
      */
+    public const MAX_DELIVERY_OTP_ATTEMPTS = 5;
+    public const DELIVERY_OTP_TTL_HOURS = 168; // 7 days
+
+    public function hashDeliveryOtp(string $otp, int $orderId): string
+    {
+        return hash_hmac('sha256', $orderId . ':' . $otp, (string) config('app.key'));
+    }
+
+    private function orderRequiresLegacyOtp(Order $order): bool
+    {
+        if ($order->delivery_otp_required || !empty($order->delivery_otp_hash)) {
+            return false;
+        }
+
+        return OrderItem::where('order_id', $order->id)
+            ->whereNotNull('otp')
+            ->where('otp', '!=', '')
+            ->exists();
+    }
+
     private
     function createOrderItemsAndSellerOrders(Order $order, Cart $cart): array
     {
         try {
+            $cart->loadMissing('items.store.seller');
+
+            // Seller-level Delivery OTP decision snapshotted at checkout order creation:
+            // If ANY participating seller has delivery_otp_enabled = true, generate ONE shared 6-digit OTP.
+            $otpRequired = $cart->items->contains(
+                fn ($i) => (bool) ($i->store?->seller?->delivery_otp_enabled ?? false)
+            );
+
+            if ($otpRequired) {
+                $plainOtp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                $order->update([
+                    'delivery_otp_required' => true,
+                    'delivery_otp_encrypted' => $plainOtp,
+                    'delivery_otp_hash' => $this->hashDeliveryOtp($plainOtp, (int) $order->id),
+                    'delivery_otp_verified_at' => null,
+                    'delivery_otp_expires_at' => now()->addHours(self::DELIVERY_OTP_TTL_HOURS),
+                    'delivery_otp_attempts' => 0,
+                ]);
+            } else {
+                $order->update([
+                    'delivery_otp_required' => false,
+                    'delivery_otp_encrypted' => null,
+                    'delivery_otp_hash' => null,
+                    'delivery_otp_verified_at' => null,
+                    'delivery_otp_expires_at' => null,
+                    'delivery_otp_attempts' => 0,
+                ]);
+            }
+
             // Group cart items by store
             $itemsByStore = $cart->items->groupBy('store_id');
 
             foreach ($itemsByStore as $storeItems) {
-                $this->processStoreItems($order, $storeItems);
+                $this->processStoreItems($order, $storeItems, null);
             }
 
             return [
@@ -570,7 +619,7 @@ class OrderService
      * @throws Exception
      */
     private
-    function processStoreItems(Order $order, $storeItems): void
+    function processStoreItems(Order $order, $storeItems, ?string $orderDeliveryOtp = null): void
     {
         $storeTotalPrice = 0;
 
@@ -581,7 +630,7 @@ class OrderService
         ]);
 
         foreach ($storeItems as $cartItem) {
-            $result = $this->processCartItem($order, $cartItem, $sellerOrder, $storeTotalPrice);
+            $result = $this->processCartItem($order, $cartItem, $sellerOrder, $storeTotalPrice, $orderDeliveryOtp);
             if ($result !== true) {
                 throw new Exception($result['message']);
             }
@@ -591,7 +640,7 @@ class OrderService
     }
 
     private
-    function processCartItem(Order $order, $cartItem, SellerOrder $sellerOrder, &$storeTotalPrice): true|array
+    function processCartItem(Order $order, $cartItem, SellerOrder $sellerOrder, &$storeTotalPrice, ?string $orderDeliveryOtp = null): true|array
     {
         $storeVariant = $this->getStoreVariant($cartItem);
 
@@ -609,7 +658,7 @@ class OrderService
 
         $storeTotalPrice += $subtotal;
 
-        $orderItem = $this->createOrderItem($order, $cartItem, $storeVariant, $subtotal, $adminCommissionAmount, $promoDiscount, $taxPercent);
+        $orderItem = $this->createOrderItem($order, $cartItem, $storeVariant, $subtotal, $adminCommissionAmount, $promoDiscount, $taxPercent, $orderDeliveryOtp);
 
         // Attach required attachments to order item using Spatie Media Library
         $this->attachRequiredOrderItemAttachments($orderItem, $cartItem);
@@ -690,7 +739,7 @@ class OrderService
     }
 
     private
-    function createOrderItem(Order $order, $cartItem, $storeVariant, $subtotal, $adminCommissionAmount, $promoDiscount, $taxPercent): OrderItem
+    function createOrderItem(Order $order, $cartItem, $storeVariant, $subtotal, $adminCommissionAmount, $promoDiscount, $taxPercent, ?string $orderDeliveryOtp = null): OrderItem
     {
         return OrderItem::create([
             'order_id' => $order->id,
@@ -715,7 +764,7 @@ class OrderService
             'price' => (float)$storeVariant->special_price_exclude_tax,
             'subtotal' => (float)$subtotal,
             'status' => $this->determineOrderItemStatus($order),
-            'otp' => $cartItem->product->requires_otp ? mt_rand(100000, 999999) : null,
+            'otp' => null,
         ]);
     }
 
@@ -1083,6 +1132,16 @@ class OrderService
 
 //            DB::rollBack();
             DB::commit();
+
+            // Notify only this seller's devices to stop ringing once all their pending items are resolved
+            if ($userType === 'seller' && $userId) {
+                $this->dispatchSellerOfferCancellationIfResolved(
+                    orderId: (int) $orderItem->order_id,
+                    sellerId: (int) $userId,
+                    reason: (string) $newStatus
+                );
+            }
+
             return $result;
 
         } catch (Exception $e) {
@@ -1099,6 +1158,72 @@ class OrderService
                 'message' => __('messages.order_status_update_failed'),
                 'data' => ['error' => $e->getMessage()]
             ];
+        }
+    }
+
+    /**
+     * Send seller-scoped data-only cancellation FCM message when this seller has
+     * no remaining pending/awaiting_store_response items for the order.
+     * Never cancels another seller's independent offer.
+     */
+    public function dispatchSellerOfferCancellationIfResolved(int $orderId, int $sellerId, string $reason): void
+    {
+        try {
+            $sellerOrder = SellerOrder::where('order_id', $orderId)
+                ->where('seller_id', $sellerId)
+                ->with('seller.user')
+                ->first();
+
+            if (!$sellerOrder || !$sellerOrder->seller || !$sellerOrder->seller->user) {
+                return;
+            }
+
+            $remainingPending = SellerOrderItem::where('seller_order_id', $sellerOrder->id)
+                ->whereHas('orderItem', function ($q) {
+                    $q->whereIn('status', [
+                        OrderItemStatusEnum::PENDING(),
+                        OrderItemStatusEnum::AWAITING_STORE_RESPONSE(),
+                    ]);
+                })
+                ->exists();
+
+            if ($remainingPending) {
+                return;
+            }
+
+            $tokens = \App\Models\UserFcmToken::where('user_id', $sellerOrder->seller->user->id)
+                ->pluck('fcm_token')
+                ->filter()
+                ->unique()
+                ->values()
+                ->all();
+
+            if (empty($tokens)) {
+                return;
+            }
+
+            $firebase = app(FirebaseService::class);
+            $result = $firebase->sendDataOnlyMessage($tokens, [
+                'type' => 'seller_order_offer_cancelled',
+                'order_id' => (string) $orderId,
+                'seller_order_id' => (string) $sellerOrder->id,
+                'reason' => $reason,
+            ]);
+
+            Log::info('seller_order_offer_cancelled dispatch completed', [
+                'order_id' => $orderId,
+                'seller_id' => $sellerId,
+                'token_count' => count($tokens),
+                'success' => $result['success'] ?? 0,
+                'failure' => $result['failure'] ?? 0,
+                'blocked' => $result['blocked'] ?? 0,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('seller_order_offer_cancelled dispatch failed', [
+                'order_id' => $orderId,
+                'seller_id' => $sellerId,
+                'error' => $e->getMessage(),
+            ]);
         }
     }
 
@@ -1860,15 +1985,15 @@ class OrderService
                 ];
             }
 
+            DB::beginTransaction();
+
             // Find the order item
             $orderItem = OrderItem::where('id', $orderItemId)
-                ->whereHas('order', function ($q) use ($deliveryBoyId) {
-                    $q->where('delivery_boy_id', $deliveryBoyId);
-                })
-                ->with(['order', 'product', 'store.seller.user'])
+                ->with(['product', 'store.seller.user'])
                 ->first();
 
             if (!$orderItem) {
+                DB::rollBack();
                 return [
                     'success' => false,
                     'message' => __('labels.order_item_not_found'),
@@ -1876,40 +2001,164 @@ class OrderService
                 ];
             }
 
-            // Check if OTP verification is required for this product when delivering
-            if ($status === OrderItemStatusEnum::DELIVERED() && $orderItem->product->requires_otp) {
-                // If no OTP provided
-                if (!$otp) {
-                    return [
-                        'success' => false,
-                        'message' => __('labels.otp_required'),
-                        'data' => []
-                    ];
-                }
+            // Lock the parent order row to serialize concurrent delivery/OTP attempts
+            $order = Order::where('id', $orderItem->order_id)
+                ->lockForUpdate()
+                ->first();
 
-                // If OTP doesn't match or hasn't been set yet
-                if ($orderItem->otp && $orderItem->otp !== $otp) {
-                    return [
-                        'success' => false,
-                        'message' => __('labels.invalid_otp'),
-                        'data' => []
-                    ];
-                }
+            if (!$order || (int) $order->delivery_boy_id !== $deliveryBoyId) {
+                DB::rollBack();
+                return [
+                    'success' => false,
+                    'message' => __('labels.order_item_not_found'),
+                    'data' => []
+                ];
+            }
 
-                // If OTP hasn't been set yet, set it now (first delivery attempt)
-                if (!$orderItem->otp) {
-                    $orderItem->otp = $otp;
-                }
+            // Reject delivery updates on cancelled/rejected orders
+            if (in_array((string) $order->status, [
+                OrderStatusEnum::CANCELLED(),
+                OrderStatusEnum::REJECTED_BY_SELLER(),
+            ], true)) {
+                DB::rollBack();
+                return [
+                    'success' => false,
+                    'message' => __('labels.invalid_status'),
+                    'data' => []
+                ];
+            }
 
-                // Mark as OTP verified
-                $orderItem->otp_verified = true;
-                $orderItem->save();
+            // Idempotent handling for already delivered item
+            if ($status === OrderItemStatusEnum::DELIVERED() && $orderItem->status === OrderItemStatusEnum::DELIVERED()) {
+                DB::commit();
+                return [
+                    'success' => true,
+                    'message' => __('labels.order_status_updated_successfully'),
+                    'data' => ['order_item' => $orderItem]
+                ];
+            }
+
+            // Secure order-level Delivery OTP verification (fail-closed, zero arbitrary fallback)
+            if ($status === OrderItemStatusEnum::DELIVERED()) {
+                $requiresOrderOtp = (bool) $order->delivery_otp_required;
+                $requiresLegacyOtp = !$requiresOrderOtp && $this->orderRequiresLegacyOtp($order);
+
+                if ($requiresOrderOtp && $order->delivery_otp_verified_at === null) {
+                    // Fail closed if required OTP hash is missing
+                    if (empty($order->delivery_otp_hash)) {
+                        DB::rollBack();
+                        return [
+                            'success' => false,
+                            'message' => 'Delivery OTP record is missing. Contact support for authorized recovery.',
+                            'data' => []
+                        ];
+                    }
+
+                    // Check expiry
+                    if ($order->delivery_otp_expires_at !== null && $order->delivery_otp_expires_at->isPast()) {
+                        DB::rollBack();
+                        return [
+                            'success' => false,
+                            'message' => 'Delivery OTP has expired. Please request a reissue.',
+                            'data' => []
+                        ];
+                    }
+
+                    // Check attempt limit
+                    if ((int) $order->delivery_otp_attempts >= self::MAX_DELIVERY_OTP_ATTEMPTS) {
+                        DB::rollBack();
+                        return [
+                            'success' => false,
+                            'message' => 'Maximum OTP verification attempts reached. Contact support.',
+                            'data' => []
+                        ];
+                    }
+
+                    // Require strict 6-digit numeric OTP
+                    $submittedOtp = trim((string) ($otp ?? ''));
+                    if ($submittedOtp === '') {
+                        DB::rollBack();
+                        return [
+                            'success' => false,
+                            'message' => __('labels.otp_required'),
+                            'data' => []
+                        ];
+                    }
+
+                    if (!preg_match('/^\d{6}$/', $submittedOtp)) {
+                        $order->increment('delivery_otp_attempts');
+                        DB::commit();
+                        return [
+                            'success' => false,
+                            'message' => __('labels.invalid_otp'),
+                            'data' => []
+                        ];
+                    }
+
+                    $expectedHash = (string) $order->delivery_otp_hash;
+                    $candidateHash = $this->hashDeliveryOtp($submittedOtp, (int) $order->id);
+
+                    if (!hash_equals($expectedHash, $candidateHash)) {
+                        $order->increment('delivery_otp_attempts');
+                        DB::commit();
+                        return [
+                            'success' => false,
+                            'message' => __('labels.invalid_otp'),
+                            'data' => []
+                        ];
+                    }
+
+                    $order->delivery_otp_verified_at = now();
+                    $order->save();
+
+                    $orderItem->otp_verified = true;
+                    $orderItem->save();
+                } elseif ($requiresLegacyOtp) {
+                    $pendingLegacyItems = OrderItem::where('order_id', $order->id)
+                        ->whereNotNull('otp')
+                        ->where('otp', '!=', '')
+                        ->get();
+
+                    $alreadyLegacyVerified = $pendingLegacyItems->every(fn ($i) => (bool) $i->otp_verified);
+
+                    if (!$alreadyLegacyVerified) {
+                        $submittedOtp = trim((string) ($otp ?? ''));
+                        if ($submittedOtp === '' || !preg_match('/^\d{6}$/', $submittedOtp)) {
+                            DB::rollBack();
+                            return [
+                                'success' => false,
+                                'message' => $submittedOtp === '' ? __('labels.otp_required') : __('labels.invalid_otp'),
+                                'data' => []
+                            ];
+                        }
+
+                        $matched = $pendingLegacyItems->contains(
+                            fn ($i) => hash_equals((string) $i->otp, $submittedOtp)
+                        );
+
+                        if (!$matched) {
+                            DB::rollBack();
+                            return [
+                                'success' => false,
+                                'message' => __('labels.invalid_otp'),
+                                'data' => []
+                            ];
+                        }
+
+                        OrderItem::where('order_id', $order->id)
+                            ->whereNotNull('otp')
+                            ->where('otp', '!=', '')
+                            ->update(['otp_verified' => true]);
+                        $orderItem->otp_verified = true;
+                    }
+                }
             }
 
             $currentStatus = $orderItem->status;
             $updateStatus = $this->mapStatusToEnum($status, 'delivery_boy');
 
             if (!$updateStatus) {
+                DB::rollBack();
                 return [
                     'success' => false,
                     'message' => __('labels.invalid_status'),
@@ -1920,6 +2169,7 @@ class OrderService
             // Validate the status transition
             $validationResult = $this->validateStatusTransition($currentStatus, $updateStatus, 'delivery_boy');
             if (!$validationResult['success']) {
+                DB::rollBack();
                 return [
                     'success' => false,
                     'message' => $validationResult['message'],
@@ -1927,15 +2177,26 @@ class OrderService
                 ];
             }
 
-            // Update the order status and related entities
-            return $this->updateOrderStatusAndRelatedEntities(
+            // Update the order status and related entities atomically inside this transaction
+            $result = $this->updateOrderStatusAndRelatedEntities(
                 $orderItem,
                 $updateStatus,
                 $currentStatus,
                 'delivery_boy',
                 $deliveryBoyId
             );
+
+            if (!empty($result['success'])) {
+                DB::commit();
+            } else {
+                DB::rollBack();
+            }
+
+            return $result;
         } catch (Exception $e) {
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
             Log::error('Error in updateOrderItemStatusByDeliveryBoy', [
                 'order_item_id' => $orderItemId,
                 'status' => $status,
@@ -1947,6 +2208,404 @@ class OrderService
                 'success' => false,
                 'message' => __('messages.order_status_update_failed'),
                 'data' => ['error' => $e->getMessage()]
+            ];
+        }
+    }
+
+    /**
+     * Atomically verify the shared order-level Delivery OTP (if required) and
+     * complete delivery for all eligible items belonging to the checkout order.
+     */
+    public function deliverOrderByDeliveryBoy(int $orderId, int $deliveryBoyId, ?string $otp = null): array
+    {
+        try {
+            DB::beginTransaction();
+
+            $order = Order::where('id', $orderId)
+                ->with(['items.store', 'deliveryZone', 'deliveryBoyAssignments'])
+                ->lockForUpdate()
+                ->first();
+
+            if (!$order) {
+                DB::rollBack();
+
+                return [
+                    'success' => false,
+                    'status' => 404,
+                    'message' => __('labels.order_not_found_or_not_available'),
+                    'data' => ['code' => 'ORDER_NOT_FOUND'],
+                ];
+            }
+
+            if ((int) $order->delivery_boy_id !== $deliveryBoyId) {
+                DB::rollBack();
+
+                return [
+                    'success' => false,
+                    'status' => 403,
+                    'message' => __('labels.unauthorized_to_update_order_item'),
+                    'data' => ['code' => 'UNAUTHORIZED_RIDER'],
+                ];
+            }
+
+            $currentOrderStatus = is_object($order->status) ? $order->status->value : (string) $order->status;
+
+            // Idempotent repeat delivery call
+            if ($currentOrderStatus === OrderStatusEnum::DELIVERED()) {
+                DB::commit();
+
+                return [
+                    'success' => true,
+                    'status' => 200,
+                    'message' => 'Order delivered successfully.',
+                    'data' => [
+                        'idempotent' => true,
+                        'order' => $order->fresh(['items.store', 'items.product', 'deliveryZone', 'deliveryBoyAssignments']),
+                    ],
+                ];
+            }
+
+            // Lifecycle validation
+            $allowedOrderStatuses = [
+                OrderStatusEnum::ASSIGNED(),
+                OrderStatusEnum::OUT_FOR_DELIVERY(),
+            ];
+            if (!in_array($currentOrderStatus, $allowedOrderStatuses, true)) {
+                DB::rollBack();
+
+                return [
+                    'success' => false,
+                    'status' => 409,
+                    'message' => 'Order is not eligible for delivery in its current status.',
+                    'data' => [
+                        'code' => 'INVALID_DELIVERY_STATUS',
+                        'status' => $currentOrderStatus,
+                    ],
+                ];
+            }
+
+            $terminalExcludedStatuses = [
+                OrderItemStatusEnum::DELIVERED(),
+                OrderItemStatusEnum::CANCELLED(),
+                OrderItemStatusEnum::REJECTED(),
+                OrderItemStatusEnum::FAILED(),
+                'refunded',
+                'returned',
+            ];
+
+            $eligibleItems = $order->items->filter(function (OrderItem $item) use ($terminalExcludedStatuses) {
+                $itemStatus = is_object($item->status) ? $item->status->value : (string) $item->status;
+                return !in_array($itemStatus, $terminalExcludedStatuses, true);
+            })->values();
+
+            if ($eligibleItems->isEmpty()) {
+                DB::rollBack();
+
+                return [
+                    'success' => false,
+                    'status' => 409,
+                    'message' => 'No eligible items remain to deliver for this order.',
+                    'data' => ['code' => 'NO_ELIGIBLE_ITEMS'],
+                ];
+            }
+
+            // Every eligible item must be collected before delivering
+            $uncollectedItem = $eligibleItems->first(function (OrderItem $item) {
+                $itemStatus = is_object($item->status) ? $item->status->value : (string) $item->status;
+                return $itemStatus !== OrderItemStatusEnum::COLLECTED();
+            });
+
+            if ($uncollectedItem) {
+                DB::rollBack();
+
+                return [
+                    'success' => false,
+                    'status' => 409,
+                    'message' => 'Please collect all eligible items before completing delivery.',
+                    'data' => [
+                        'code' => 'ITEMS_NOT_COLLECTED',
+                        'order_item_id' => $uncollectedItem->id,
+                    ],
+                ];
+            }
+
+            // Server-side shared Delivery OTP verification (fail-closed)
+            $requiresOrderOtp = (bool) $order->delivery_otp_required;
+            $requiresLegacyOtp = !$requiresOrderOtp && $this->orderRequiresLegacyOtp($order);
+
+            if ($requiresOrderOtp && $order->delivery_otp_verified_at === null) {
+                if (empty($order->delivery_otp_hash)) {
+                    DB::rollBack();
+
+                    return [
+                        'success' => false,
+                        'status' => 422,
+                        'message' => 'Delivery OTP record is missing. Contact support for authorized recovery.',
+                        'data' => ['code' => 'OTP_RECORD_MISSING'],
+                    ];
+                }
+
+                if ($order->delivery_otp_expires_at !== null && $order->delivery_otp_expires_at->isPast()) {
+                    DB::rollBack();
+
+                    return [
+                        'success' => false,
+                        'status' => 422,
+                        'message' => 'Delivery OTP has expired. Please request a reissue.',
+                        'data' => ['code' => 'OTP_EXPIRED'],
+                    ];
+                }
+
+                $attempts = (int) $order->delivery_otp_attempts;
+                if ($attempts >= self::MAX_DELIVERY_OTP_ATTEMPTS) {
+                    DB::rollBack();
+
+                    return [
+                        'success' => false,
+                        'status' => 429,
+                        'message' => 'Maximum OTP verification attempts reached. Contact support.',
+                        'data' => [
+                            'code' => 'OTP_LOCKED',
+                            'attempts_remaining' => 0,
+                        ],
+                    ];
+                }
+
+                $submittedOtp = trim((string) ($otp ?? ''));
+                if ($submittedOtp === '') {
+                    DB::rollBack();
+
+                    return [
+                        'success' => false,
+                        'status' => 422,
+                        'message' => 'Please enter the 6-digit delivery OTP provided by the customer.',
+                        'data' => [
+                            'code' => 'OTP_REQUIRED',
+                            'attempts_remaining' => max(0, self::MAX_DELIVERY_OTP_ATTEMPTS - $attempts),
+                        ],
+                    ];
+                }
+
+                if (
+                    !preg_match('/^\d{6}$/', $submittedOtp) ||
+                    !hash_equals((string) $order->delivery_otp_hash, $this->hashDeliveryOtp($submittedOtp, (int) $order->id))
+                ) {
+                    $order->increment('delivery_otp_attempts');
+                    $newAttempts = $attempts + 1;
+                    $remaining = max(0, self::MAX_DELIVERY_OTP_ATTEMPTS - $newAttempts);
+                    DB::commit(); // Persist failed attempt count safely!
+
+                    return [
+                        'success' => false,
+                        'status' => $remaining === 0 ? 429 : 422,
+                        'message' => $remaining === 0
+                            ? 'Maximum OTP verification attempts reached. Contact support.'
+                            : "Invalid delivery OTP. {$remaining} attempt(s) remaining.",
+                        'data' => [
+                            'code' => $remaining === 0 ? 'OTP_LOCKED' : 'INVALID_OTP',
+                            'attempts_remaining' => $remaining,
+                        ],
+                    ];
+                }
+
+                $order->delivery_otp_verified_at = now();
+                $order->save();
+            } elseif ($requiresLegacyOtp) {
+                $pendingLegacyItems = OrderItem::where('order_id', $order->id)
+                    ->whereNotNull('otp')
+                    ->where('otp', '!=', '')
+                    ->get();
+
+                $alreadyLegacyVerified = $pendingLegacyItems->every(fn ($i) => (bool) $i->otp_verified);
+
+                if (!$alreadyLegacyVerified) {
+                    $submittedOtp = trim((string) ($otp ?? ''));
+                    if ($submittedOtp === '') {
+                        DB::rollBack();
+
+                        return [
+                            'success' => false,
+                            'status' => 422,
+                            'message' => 'Please enter the 6-digit delivery OTP provided by the customer.',
+                            'data' => ['code' => 'OTP_REQUIRED'],
+                        ];
+                    }
+
+                    $matched = preg_match('/^\d{6}$/', $submittedOtp) &&
+                        $pendingLegacyItems->contains(
+                            fn ($i) => hash_equals((string) $i->otp, $submittedOtp)
+                        );
+
+                    if (!$matched) {
+                        DB::rollBack();
+
+                        return [
+                            'success' => false,
+                            'status' => 422,
+                            'message' => 'Invalid delivery OTP. Please check with the customer.',
+                            'data' => ['code' => 'INVALID_OTP'],
+                        ];
+                    }
+
+                    OrderItem::where('order_id', $order->id)
+                        ->whereNotNull('otp')
+                        ->where('otp', '!=', '')
+                        ->update(['otp_verified' => true]);
+                }
+            }
+
+            // Deliver all eligible items atomically & create idempotent seller credits
+            $firstDeliveredItem = null;
+            $otpWasVerified = $requiresOrderOtp || $requiresLegacyOtp;
+
+            foreach ($eligibleItems as $item) {
+                $returnDeadline = null;
+                if ($item->return_eligible && $item->returnable_days > 0) {
+                    $returnDeadline = $this->getReturnDeadline($item->returnable_days);
+                }
+
+                $updateFields = [
+                    'status' => OrderItemStatusEnum::DELIVERED(),
+                    'return_deadline' => $returnDeadline,
+                ];
+                if ($otpWasVerified) {
+                    $updateFields['otp_verified'] = true;
+                }
+
+                $item->update($updateFields);
+                if ($firstDeliveredItem === null) {
+                    $firstDeliveredItem = $item;
+                }
+
+                // Idempotent seller settlement credit per delivered item
+                try {
+                    $creditExists = SellerStatement::where('order_item_id', $item->id)
+                        ->where('entry_type', SellerSettlementTypeEnum::CREDIT())
+                        ->where(function ($q) {
+                            $q->where('reference_type', 'order_item_delivery')
+                                ->orWhereNull('reference_type');
+                        })
+                        ->exists();
+
+                    if (!$creditExists && $item->store) {
+                        $this->sellerStatementService->addEntry(data: [
+                            'seller_id' => $item->store->seller_id,
+                            'entry_type' => SellerSettlementTypeEnum::CREDIT(),
+                            'amount' => ($item->subtotal - $item->admin_commission_amount),
+                            'currency_code' => $order->currency_code ?? null,
+                            'order_id' => $order->id,
+                            'order_item_id' => $item->id,
+                            'reference_type' => 'order_item_delivery',
+                            'reference_id' => $item->id,
+                            'description' => 'Seller earning for delivered Order Item #' . $item->id,
+                            'meta' => [
+                                'product_id' => $item->product_id,
+                                'quantity' => $item->quantity,
+                            ],
+                        ]);
+                    }
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to create seller settlement credit on order delivery', [
+                        'order_id' => $order->id,
+                        'order_item_id' => $item->id,
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            // Update parent order status & COD payment status
+            $orderUpdate = ['status' => OrderStatusEnum::DELIVERED()];
+            $isCod = (string) (is_object($order->payment_method) ? $order->payment_method->value : $order->payment_method)
+                === PaymentTypeEnum::COD();
+            if ($isCod) {
+                $orderUpdate['payment_status'] = PaymentStatusEnum::COMPLETED();
+            }
+            $order->update($orderUpdate);
+
+            // Complete rider assignment(s) for this order
+            $assignment = DeliveryBoyAssignment::where('order_id', $order->id)
+                ->where('delivery_boy_id', $deliveryBoyId)
+                ->where('assignment_type', 'delivery')
+                ->first();
+
+            if ($assignment) {
+                $assignmentUpdate = ['status' => DeliveryBoyAssignmentStatusEnum::COMPLETED()];
+                if ($isCod) {
+                    $assignmentUpdate['cod_cash_collected'] = $order->total_payable;
+                    $assignmentUpdate['cod_submission_status'] = 'pending';
+                }
+                $assignment->update($assignmentUpdate);
+
+                // Idempotent COD cash transaction
+                if ($isCod) {
+                    $txExists = DeliveryBoyCashTransaction::where('order_id', $order->id)
+                        ->where('delivery_boy_id', $deliveryBoyId)
+                        ->where('transaction_type', 'collected')
+                        ->exists();
+
+                    if (!$txExists) {
+                        DeliveryBoyCashTransaction::create([
+                            'delivery_boy_assignment_id' => $assignment->id,
+                            'order_id' => $order->id,
+                            'delivery_boy_id' => $deliveryBoyId,
+                            'amount' => $order->total_payable,
+                            'transaction_type' => 'collected',
+                            'transaction_date' => now(),
+                        ]);
+                    }
+                }
+            }
+
+            DB::commit();
+
+            $freshOrder = $order->fresh([
+                'items.store.seller.user',
+                'items.product',
+                'deliveryZone',
+                'deliveryBoyAssignments' => fn ($q) => $q->where('delivery_boy_id', $deliveryBoyId),
+            ]);
+
+            // Post-commit events ONLY (never fire on rollback)
+            try {
+                event(new OrderDelivered($freshOrder));
+                if ($firstDeliveredItem) {
+                    event(new OrderStatusUpdated(
+                        orderItem: $firstDeliveredItem->fresh(['order.user', 'store.seller.user', 'product']),
+                        oldStatus: OrderItemStatusEnum::COLLECTED(),
+                        newStatus: OrderItemStatusEnum::DELIVERED()
+                    ));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Post-commit delivery event dispatch failed', [
+                    'order_id' => $order->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            return [
+                'success' => true,
+                'status' => 200,
+                'message' => 'Order delivered successfully.',
+                'data' => [
+                    'delivered_item_ids' => $eligibleItems->pluck('id')->values()->all(),
+                    'order' => $freshOrder,
+                ],
+            ];
+        } catch (Exception $e) {
+            if (DB::transactionLevel() > 0) {
+                DB::rollBack();
+            }
+            Log::error('Error in deliverOrderByDeliveryBoy', [
+                'order_id' => $orderId,
+                'delivery_boy_id' => $deliveryBoyId,
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'status' => 500,
+                'message' => __('messages.order_status_update_failed'),
+                'data' => ['error' => $e->getMessage()],
             ];
         }
     }

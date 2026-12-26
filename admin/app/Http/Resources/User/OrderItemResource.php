@@ -58,7 +58,13 @@ class OrderItemResource extends JsonResource
             'price' => $this->price,
             'subtotal' => $this->subtotal,
             'status' => $this->status,
-            'otp' => $this->otp ?? null,
+            'otp' => (
+                $request->user()
+                && $this->order
+                && (int) $request->user()->id === (int) $this->order->user_id
+                && !$this->otp_verified
+                && !in_array((string) $this->order->status, ['delivered', 'cancelled', 'rejected_by_seller'], true)
+            ) ? ($this->otp ?? null) : null,
             'otp_verified' => $this->otp_verified ?? false,
             'is_user_review_given' => $isReviewExist,
             'user_review' => $userReview ?? null,

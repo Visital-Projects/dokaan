@@ -301,7 +301,7 @@
                                         </div>
                                     @endif
                                     <div class="datagrid-item">
-                                        <div class="datagrid-title">{{ __('labels.requires_otp') }}</div>
+                                        <div class="datagrid-title">{{ __('labels.requires_otp') }} (Legacy)</div>
                                         <div class="datagrid-content">
                                             <span
                                                 class="badge {{ $product->requires_otp ? 'bg-green-lt' : 'bg-red-lt' }}">

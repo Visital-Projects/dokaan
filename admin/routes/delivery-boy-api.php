@@ -21,6 +21,10 @@ Route::prefix('delivery-boy')->name('delivery-boy.')->group(function () {
 });
 
 Route::middleware('auth:sanctum')->prefix('delivery-boy')->group(function () {
+    // FCM token registration/refresh & removal (authenticated, ownership enforced)
+    Route::post('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'store'])->name('delivery-boy.fcm-token.store');
+    Route::delete('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'destroy'])->name('delivery-boy.fcm-token.destroy');
+
 // delivery boy routes (requires a verified delivery boy)
     Route::middleware('verified.delivery.boy')->group(function () {
         // Add delivery boy-specific routes here
@@ -44,6 +48,7 @@ Route::middleware('auth:sanctum')->prefix('delivery-boy')->group(function () {
         Route::middleware('active.delivery.boy')->group(function () {
             Route::get('/orders/available', [DeliveryBoyOrderApiController::class, 'getAvailableOrders'])->name('orders.available');
             Route::post('/orders/{orderId}/accept', [DeliveryBoyOrderApiController::class, 'acceptOrder'])->name('orders.accept');
+            Route::post('/orders/{orderId}/deliver', [DeliveryBoyOrderApiController::class, 'deliverOrder'])->name('orders.deliver');
             Route::put('/order-items/{orderItemId}/status', [DeliveryBoyOrderApiController::class, 'updateOrderItemStatus'])->name('order-items.update-status');
 
             // Return pickup routes (similar structure to orders)

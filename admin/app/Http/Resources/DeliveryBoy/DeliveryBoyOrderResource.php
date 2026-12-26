@@ -27,6 +27,19 @@ class DeliveryBoyOrderResource extends JsonResource
             'estimated_delivery_time' => $this->estimated_delivery_time,
             'delivery_time_slot_id' => $this->delivery_time_slot_id,
             'delivery_boy_id' => $this->delivery_boy_id,
+            'delivery_otp_required' => (bool) (
+                $this->delivery_otp_required
+                || ($this->relationLoaded('items') && $this->items->contains(fn ($i) => !empty($i->otp)))
+            ),
+            'delivery_otp_verified' => (bool) (
+                $this->delivery_otp_verified_at !== null
+                || (
+                    !$this->delivery_otp_required
+                    && $this->relationLoaded('items')
+                    && $this->items->contains(fn ($i) => !empty($i->otp))
+                    && $this->items->whereNotNull('otp')->where('otp', '!=', '')->every(fn ($i) => (bool) $i->otp_verified)
+                )
+            ),
             'delivery_charge' => $this->delivery_charge,
             'order_note' => $this->order_note,
             'subtotal' => $this->subtotal,

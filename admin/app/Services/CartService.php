@@ -698,21 +698,28 @@ class CartService
             $perStoreDropOffFee = $zone['per_store_drop_off_fee'] * $totalStores;
             $handlingCharges = $zone['handling_charges'];
 
-            // Determine which delivery charges to use based on rush delivery flag
+            $configuredRushDeliveryCharges = $isRushDeliveryAvailable
+                ? (float)($zone['rush_delivery_charges'] ?? 0)
+                : 0.0;
+            $appliedRushDeliveryCharges = $isRushDelivery ? $configuredRushDeliveryCharges : 0.0;
+
+            // Regular/base delivery charges (free delivery applies only to base delivery, never to rush surcharge)
             $deliveryCharges = $isRushDelivery
-                ? $zone['rush_delivery_charges']
-                : $zone['regular_delivery_charges'];
+                ? $configuredRushDeliveryCharges
+                : (float)($zone['regular_delivery_charges'] ?? 0);
 
             // Calculate delivery distance information
             $distanceInfo = $this->calculateDeliveryDistanceInfo($storeIds, $zone, $latitude, $longitude);
             $deliveryDistanceKm = $distanceInfo['distance_km'];
             $deliveryDistanceCharges = $distanceInfo['distance_charges'];
 
-            // Calculate delivery charges
-            // For rush delivery, free delivery is not allowed
-            $totalDeliveryCharges = ($itemsTotal >= $zone['free_delivery_amount'] && !$isRushDelivery)
-                ? 0
-                : ($deliveryCharges + $deliveryDistanceCharges);
+            // Base delivery charge after free delivery threshold
+            $baseDeliveryCharges = ($itemsTotal >= $zone['free_delivery_amount'])
+                ? 0.0
+                : ((float)($zone['regular_delivery_charges'] ?? 0) + (float)$deliveryDistanceCharges);
+
+            // Total delivery-related charges (backward-compatible aggregate = base + applied rush surcharge)
+            $totalDeliveryCharges = $baseDeliveryCharges + $appliedRushDeliveryCharges;
 
             // Calculate payable amount
             $payableAmount = $itemsTotal + $handlingCharges + $totalDeliveryCharges + $perStoreDropOffFee;
@@ -760,6 +767,9 @@ class CartService
                 'per_store_drop_off_fee' => (float)$perStoreDropOffFee,
                 'is_rush_delivery' => $isRushDelivery,
                 'is_rush_delivery_available' => $isRushDeliveryAvailable,
+                'rush_delivery_charges' => (float)$configuredRushDeliveryCharges,
+                'applied_rush_delivery_charges' => (float)$appliedRushDeliveryCharges,
+                'base_delivery_charges' => (float)$baseDeliveryCharges,
                 'delivery_charges' => (float)$deliveryCharges,
                 'handling_charges' => (float)$handlingCharges,
                 'delivery_distance_charges' => (float)$deliveryDistanceCharges,
@@ -938,6 +948,9 @@ class CartService
             'per_store_drop_off_fee' => 0,
             'is_rush_delivery' => $isRushDelivery,
             'is_rush_delivery_available' => false,
+            'rush_delivery_charges' => 0.0,
+            'applied_rush_delivery_charges' => 0.0,
+            'base_delivery_charges' => 0.0,
             'delivery_charges' => 0,
             'handling_charges' => 0,
             'delivery_distance_charges' => 0,

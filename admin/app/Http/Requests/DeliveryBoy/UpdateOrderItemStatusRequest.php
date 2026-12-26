@@ -26,7 +26,7 @@ class UpdateOrderItemStatusRequest extends FormRequest
     {
         return [
             'status' => 'required|string|in:collected,delivered',
-            'otp' => 'sometimes|required|string|min:6|max:6',
+            'otp' => 'sometimes|required|string|digits:6',
         ];
     }
 

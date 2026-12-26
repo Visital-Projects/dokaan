@@ -66,6 +66,10 @@ Route::middleware('auth:sanctum')->group(function () {
     //logout
     Route::post('logout', [AuthApiController::class, 'logout']);
 
+    // FCM token registration/refresh & removal (authenticated, ownership enforced)
+    Route::post('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'store'])->name('fcm-token.store');
+    Route::delete('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'destroy'])->name('fcm-token.destroy');
+
     // users routes
     Route::prefix('user')->name('user.')->group(function () {
         // delete user account

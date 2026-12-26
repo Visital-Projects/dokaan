@@ -1,0 +1,78 @@
+name: Build Customer App APK
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-customer-app-apk.yml'
+      - 'customer-app-v1.2.0/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-customer-app-apk.yml'
+      - 'customer-app-v1.2.0/**'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: customer-app-v1.2.0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Restore Android google-services.json
+        shell: bash
+        env:
+          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > android/app/google-services.json
+          elif [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+          else
+            echo "Missing ANDROID_GOOGLE_SERVICES_JSON or ANDROID_GOOGLE_SERVICES_JSON_BASE64 repository secret."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build debug APK
+        run: flutter build apk --debug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperlocal-customer-debug-apk
+          path: customer-app-v1.2.0/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build split APKs per ABI
+        run: flutter build apk --debug --split-per-abi
+
+      - name: Upload split APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperlocal-customer-debug-apk-per-abi
+          path: customer-app-v1.2.0/build/app/outputs/flutter-apk/app-*-debug.apk
+          if-no-files-found: error

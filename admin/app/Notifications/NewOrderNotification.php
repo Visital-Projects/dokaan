@@ -17,13 +17,15 @@ class NewOrderNotification extends Notification implements ShouldQueue
     use Queueable;
 
     protected $event;
+    public ?array $firebaseNotification;
 
     /**
      * Create a new notification instance.
      */
-    public function __construct($event)
+    public function __construct($event, ?array $firebaseNotification = null)
     {
         $this->event = $event;
+        $this->firebaseNotification = $firebaseNotification ?? ($event->firebaseNotification ?? null);
     }
 
     /**
@@ -69,7 +71,10 @@ class NewOrderNotification extends Notification implements ShouldQueue
      */
     public function toFirebase($notifiable)
     {
-        // Prefer payload prepared by Listener, else fall back to a safe default
+        // Prefer explicit serialized payload, then event payload, else safe role-aware default
+        if (!empty($this->firebaseNotification)) {
+            return $this->firebaseNotification;
+        }
         if (!empty($this->event->firebaseNotification)) {
             return $this->event->firebaseNotification;
         }
@@ -83,11 +88,40 @@ class NewOrderNotification extends Notification implements ShouldQueue
             // no-op
         }
 
+        if ($isSeller) {
+            $orderId = (string) ($order->id ?? '');
+            $body = "New order received (#{$orderId}). Open Dokaan Orders to respond.";
+
+            return [
+                'data_only' => true,
+                'title' => 'Dokaan - New Order',
+                'body' => $body,
+                'image' => null,
+                'data' => [
+                    'title' => 'Dokaan - New Order',
+                    'body' => $body,
+                    'order_slug' => (string) ($order->slug ?? ''),
+                    'order_id' => $orderId,
+                    'seller_order_id' => (string) ($sellerOrderId ?? ''),
+                    'status' => (string) ($order->status ?? ''),
+                    'type' => 'seller_new_order',
+                    'channel_id' => 'seller_new_order_ringtone_channel',
+                    'sound' => 'new_order_audio',
+                    'max_ring_seconds' => '60',
+                ],
+                'android' => [
+                    'priority' => 'high',
+                    'channel_id' => 'seller_new_order_ringtone_channel',
+                    'sound' => 'new_order_audio',
+                    'icon' => 'ic_notification',
+                    'tag' => 'seller_order_' . $orderId,
+                ],
+            ];
+        }
+
         return [
-            'title' => $isSeller ? 'New Order Received' : 'Order Placed Successfully',
-            'body' => $isSeller
-                ? ('You have received a new order (Order #' . ($order->id ?? '-') . ').')
-                : ('Your order #' . ($order->id ?? '-') . ' has been placed successfully.'),
+            'title' => 'Order Placed Successfully',
+            'body' => 'Your order #' . ($order->id ?? '-') . ' has been placed successfully.',
             'image' => $order->items->first()->product->main_image ?? null,
             'data' => [
                 'order_slug' => $order->slug ?? null,

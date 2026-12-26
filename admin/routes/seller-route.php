@@ -172,6 +172,7 @@ Route::prefix('seller')->name('seller.')->group(function () {
         // products
         Route::prefix('products')->name('products.')->group(function () {
             Route::get('/', [ProductController::class, 'index'])->name('index');
+            Route::post('/delivery-otp-toggle', [ProductController::class, 'toggleDeliveryOtp'])->name('delivery-otp-toggle');
             Route::get('/create', [ProductController::class, 'create'])->name('create');
             Route::post('/', [ProductController::class, 'store'])->name('store');
             Route::get('/datatable', [ProductController::class, 'getProducts'])->name('datatable');

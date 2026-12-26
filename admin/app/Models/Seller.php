@@ -54,6 +54,7 @@ class Seller extends Model implements HasMedia
         'verification_status',
         'metadata',
         'visibility_status',
+        'delivery_otp_enabled',
     ];
 
     /**
@@ -68,6 +69,7 @@ class Seller extends Model implements HasMedia
             'latitude' => 'decimal:8',
             'longitude' => 'decimal:8',
             'metadata' => 'array',
+            'delivery_otp_enabled' => 'boolean',
         ];
     }
 

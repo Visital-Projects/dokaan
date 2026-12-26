@@ -31,6 +31,10 @@ Route::middleware(['auth:sanctum',
 ])->prefix('seller')->name('seller.api.')->group(function () {
     Route::post('logout', [SellerAuthApiController::class, 'logout']);
 
+    // Seller FCM token registration/refresh & removal (authenticated, ownership enforced)
+    Route::post('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'store'])->name('fcm-token.store');
+    Route::delete('fcm-token', [\App\Http\Controllers\Api\FcmTokenApiController::class, 'destroy'])->name('fcm-token.destroy');
+
     // Dashboard (single endpoint only)
     Route::get('dashboard', [SellerDashboardApiController::class, 'overview'])->name('dashboard.overview');
 

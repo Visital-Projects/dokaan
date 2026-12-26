@@ -1,0 +1,4 @@
+# Only publish the intended app folder and GitHub automation
+hyperLocal-multivendor-eCommerce-customer-app-v1.2.0/
+__MACOSX/
+

@@ -13,6 +13,7 @@ class OrderPlaced
 
     public Order $order;
     public object $orderItem;
+    public ?array $firebaseNotification = null;
     /**
      * Create a new event instance.
      */
